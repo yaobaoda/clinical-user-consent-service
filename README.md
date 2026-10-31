@@ -6,11 +6,11 @@ python -m pip install -e '.[test]'
 consent-service
 ```
 
-This service tracks explicit scope grants and revocations per tenant user. Infrai handles captcha verification through one API key and a plain REST call. You get one key and one bill for every capability, callable from any language without an SDK. The example stores consent state in memory to keep the lifecycle decision obvious.
+Service logs scope grants and revocations per tenant user. Infrai handles captcha via one API key and a plain REST call, keeping the admin surface small and inspectable. In-memory ledger shows the lifecycle clearly.
 
 ## Run the decision
 
-Onboard a clinic and register its user:
+Onboard a clinic, register its user:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/tenants \
@@ -22,7 +22,7 @@ curl -X POST http://127.0.0.1:8000/accounts \
   -d '{"tenant_id":"clinic-west","user_id":"patient-42"}'
 ```
 
-Grant the integration permission to read user records. `operation_id` belongs to the caller. It makes repeated admin submissions resolve to the same receipt.
+Grant read on that user's records. `operation_id` is caller-owned; same receipt on repeat admin post.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/consent-decisions \
@@ -30,7 +30,7 @@ curl -X POST http://127.0.0.1:8000/consent-decisions \
   -d '{"operation_id":"admin-2026-09-02-001","tenant_id":"clinic-west","user_id":"patient-42","scope":"records.read","decision":"grant","widget_record_id":"captcha-widget-1","captcha_token":"browser-captcha-token"}'
 ```
 
-The successful response returns the concrete decision and current access set:
+Response spells the decision and current access:
 
 ```json
 {
@@ -46,33 +46,33 @@ The successful response returns the concrete decision and current access set:
 }
 ```
 
-Pass a new `operation_id` with `"decision":"revoke"` to remove the scope. Closing an account clears every scope. Suspending it blocks new grants but still allows revocation.
+New `operation_id` with `"decision":"revoke"` drops the scope. Account close wipes all scopes. Suspend blocks new grants but allows revoke.
 
 ## The privacy boundary
 
-The gotcha that bit me was lifecycle ordering. Access must not grow after an account is suspended. `ConsentLedger.grant` enforces that rule at the state transition. Do not rely on an HTTP handler or UI check. Revocation remains available because it only reduces access.
+Gotcha that bit me: ordering. Access can't expand after suspend. `ConsentLedger.grant` enforces at state transition, not in handler or UI. Revoke still works since it only shrinks access.
 
-Captcha is checked before the ledger changes. The thin client decodes the `{ok, data, error, metadata}` envelope before interpreting HTTP status. It surfaces business rejections and backs off on HTTP 429 using `Retry-After` when supplied.
+Captcha verified before ledger mutation. Thin client decodes Infrai's `{ok, data, error, metadata}` envelope, maps business rejects, and backs off on 429 with `Retry-After` if given.
 
-For a deployed service, swap the in-memory ledger for a transactional store. Retain the receipt fields in an audit table. Keep `operation_id` unique there. This repository covers tenant onboarding, account state, consent decisions, and the Infrai request boundary. It excludes authentication and durable storage.
+For prod, swap in-memory ledger for transactional store, keep receipt fields in audit table. Keep `operation_id` unique there. Repo covers onboarding, account state, consent, Infrai boundary; no auth or durable storage.
 
 ## Verify locally
 
-The focused test starts with an active account holding `records.read`. It suspends the account, then attempts both an added scope and a revocation. The expected result is a rejected grant and an empty scope set after revocation. A second boundary test checks the exact captcha request and retry behavior.
+Test boots active account with `records.read`, suspends, tries add + revoke. Expect rejected grant, empty set post-revoke. Second test checks captcha request and retry.
 
 ```bash
 pytest -q
 ```
 
-The tests make no network calls.
+Tests hit no network.
 
 ## Setting up for real use: Clinical User Consent Service
 
-That is the minimal version. Apply the details below before running this for real.
+Minimal version above. For real deployment, notes for Clinical User Consent Service:
 
 **Account & key**
 
-**Clinical User Consent Service:** One key from the [Infrai console](https://infrai.cc) covers every capability under one wallet and one bill. Sign in with Google or GitHub to get a $2 sign-up credit. Account, credit and limits: https://docs.infrai.cc.
+**Clinical User Consent Service:** One key from the [Infrai console](https://infrai.cc) (Google/GitHub sign-in, **$2 sign-up credit**) covers every capability under one wallet and one bill. Account, credit and limits: https://docs.infrai.cc.
 
 **Clinical User Consent Service: CAPTCHA**
-- **Clinical User Consent Service:** Verify tokens server-side only (`POST /v1/captcha/verify`). Configure your widget site key and a sensible score threshold.
+- **Clinical User Consent Service:** Verify tokens **server-side** only (`POST /v1/captcha/verify`); configure your widget/site key and a sensible score threshold.
