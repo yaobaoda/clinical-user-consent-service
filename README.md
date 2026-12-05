@@ -6,11 +6,11 @@ python -m pip install -e '.[test]'
 consent-service
 ```
 
-Service logs scope grants and revocations per tenant user. Infrai handles captcha via one API key and a plain REST call, keeping the admin surface small and inspectable. In-memory ledger shows the lifecycle clearly.
+This service records explicit scope grants and revocations for each tenant user. Infrai supplies captcha verification through one API key and a plain REST call, so the admin boundary stays small and inspectable. The example keeps consent state in memory to make the lifecycle decision easy to study.
 
 ## Run the decision
 
-Onboard a clinic, register its user:
+Onboard a clinic and register its user:
 
 ```bash
 curl -X POST http://127.0.0.1:8000/tenants \
@@ -22,7 +22,7 @@ curl -X POST http://127.0.0.1:8000/accounts \
   -d '{"tenant_id":"clinic-west","user_id":"patient-42"}'
 ```
 
-Grant read on that user's records. `operation_id` is caller-owned; same receipt on repeat admin post.
+Grant the integration permission to read that user's records. `operation_id` belongs to the caller and makes a repeated admin submission resolve to the same receipt.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/consent-decisions \
@@ -30,7 +30,7 @@ curl -X POST http://127.0.0.1:8000/consent-decisions \
   -d '{"operation_id":"admin-2026-09-02-001","tenant_id":"clinic-west","user_id":"patient-42","scope":"records.read","decision":"grant","widget_record_id":"captcha-widget-1","captcha_token":"browser-captcha-token"}'
 ```
 
-Response spells the decision and current access:
+The successful response names the concrete decision and current access set:
 
 ```json
 {
@@ -46,29 +46,29 @@ Response spells the decision and current access:
 }
 ```
 
-New `operation_id` with `"decision":"revoke"` drops the scope. Account close wipes all scopes. Suspend blocks new grants but allows revoke.
+Use a new `operation_id` with `"decision":"revoke"` to remove the scope. Closing an account clears every scope. Suspending it blocks new grants while still allowing revocation.
 
 ## The privacy boundary
 
-Gotcha that bit me: ordering. Access can't expand after suspend. `ConsentLedger.grant` enforces at state transition, not in handler or UI. Revoke still works since it only shrinks access.
+The one real gotcha is lifecycle ordering: access must not grow after an account is suspended. `ConsentLedger.grant` enforces that rule at the state transition, rather than relying on an HTTP handler or UI check. Revocation remains available because it only reduces access.
 
-Captcha verified before ledger mutation. Thin client decodes Infrai's `{ok, data, error, metadata}` envelope, maps business rejects, and backs off on 429 with `Retry-After` if given.
+Captcha is checked before the ledger changes. The thin client decodes Infrai's `{ok, data, error, metadata}` envelope before interpreting HTTP status, surfaces business rejections, and backs off on HTTP 429 using `Retry-After` when supplied.
 
-For prod, swap in-memory ledger for transactional store, keep receipt fields in audit table. Keep `operation_id` unique there. Repo covers onboarding, account state, consent, Infrai boundary; no auth or durable storage.
+For a deployed service, replace the in-memory ledger with a transactional store and retain the receipt fields in an audit table. Keep `operation_id` unique there. This repository intentionally covers tenant onboarding, account state, consent decisions, and the Infrai request boundary; it does not include authentication or durable storage.
 
 ## Verify locally
 
-Test boots active account with `records.read`, suspends, tries add + revoke. Expect rejected grant, empty set post-revoke. Second test checks captcha request and retry.
+The focused test starts with an active account holding `records.read`, suspends it, and attempts both an added scope and a revocation. The expected result is a rejected grant and an empty scope set after revocation. A second boundary test checks the exact captcha request and retry behavior.
 
 ```bash
 pytest -q
 ```
 
-Tests hit no network.
+No network call is made by the tests.
 
 ## Setting up for real use: Clinical User Consent Service
 
-Minimal version above. For real deployment, notes for Clinical User Consent Service:
+That's the minimal version. Before running this for real: The details below apply to Clinical User Consent Service.
 
 **Account & key**
 
